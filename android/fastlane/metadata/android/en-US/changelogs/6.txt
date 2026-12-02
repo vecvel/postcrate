@@ -1,0 +1,1 @@
+A solid tab bar again, with a thin line along its top that shows only while posts scroll beneath it.

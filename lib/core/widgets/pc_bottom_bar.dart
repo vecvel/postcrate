@@ -12,27 +12,23 @@ class PcBarItem {
   final String label;
 }
 
-/// Bottom bar with no background of its own: the tiles float over the page,
-/// and [PcEdgeFade] fades the content out toward the bottom edge behind
-/// them, so nothing is cut off by a solid band. Every tile shares one size
-/// and baseline.
+/// Bottom bar: a solid band in the page colour with no fade above it. A
+/// hairline along its top edge shows only while page content runs under the
+/// bar, as reported by [PcEdgeFade]. Every tile shares one size and baseline.
 class PcBottomBar extends StatelessWidget {
   const PcBottomBar({super.key, required this.items, required this.index, required this.onTap});
 
   static const tilesHeight = PcSize.navTile + 10;
 
-  /// How far above the tiles the content starts to fade.
-  static const fadeAbove = 64.0;
-
   /// Space screens leave at the bottom so their last item rests just above
-  /// the tiles (the fade is off at the end of a page). Under the shell's
-  /// `Scaffold(extendBody: true)` a page's bottom padding already covers the
-  /// bar (tiles plus safe area), so this adds one spacing step to it.
+  /// the bar. Under the shell's `Scaffold(extendBody: true)` a page's bottom
+  /// padding already covers the bar (tiles plus safe area), so this adds one
+  /// spacing step to it.
   static double contentInset(BuildContext context) => MediaQuery.paddingOf(context).bottom + PcSpace.md;
 
-  /// Height of the faded strip at the bottom of the screen, measured from
-  /// inside a tab page (where the bottom padding is the bar).
-  static double fadeHeight(BuildContext context) => fadeAbove + MediaQuery.paddingOf(context).bottom;
+  /// Whether the visible tab page has content under the bar. [PcEdgeFade]
+  /// keeps this up to date for the page on screen.
+  static final contentBehind = ValueNotifier<bool>(false);
 
   final List<PcBarItem> items;
   final int index;
@@ -41,43 +37,55 @@ class PcBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.paddingOf(context).bottom;
-    // The bar draws nothing behind the tiles, but taps anywhere on it (the
-    // gaps between tiles, the home indicator strip) must not reach the posts
-    // underneath. A transparent ColoredBox hit-tests as opaque.
+    // Solid page colour behind the tiles and down through the home indicator
+    // strip, with no fade above it. Taps anywhere on the bar stay on the bar.
+    final c = context.pc;
+    final hairline = 1 / MediaQuery.devicePixelRatioOf(context);
     return ColoredBox(
-      color: const Color(0x00000000),
-      child: Padding(
-        padding: EdgeInsets.only(bottom: bottom),
-        child: SizedBox(
-          height: tilesHeight,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: PcSpace.xl),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                for (var i = 0; i < items.length; i++)
-                  _Tile(item: items[i], selected: i == index, onTap: () => onTap(i)),
-              ],
+      color: c.page,
+      child: Stack(
+        children: [
+          Padding(
+            padding: EdgeInsets.only(bottom: bottom),
+            child: SizedBox(
+              height: tilesHeight,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: PcSpace.xl),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    for (var i = 0; i < items.length; i++)
+                      _Tile(item: items[i], selected: i == index, onTap: () => onTap(i)),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: hairline,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: contentBehind,
+              builder: (context, behind, _) => AnimatedOpacity(
+                opacity: behind ? 1 : 0,
+                duration: context.reduceMotion ? Duration.zero : PcMotion.quick,
+                child: ColoredBox(color: c.separator),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// Fades a tab page out toward the screen edges along a smootherstep curve,
-/// only while there is content to scroll on that side:
-///
-/// * Top: transparent at the top edge, opaque [topBelowStatusBar] below the
-///   status bar. At rest (scrolled to the top) nothing is faded, so the
-///   header sits right under the status bar.
-/// * Bottom: transparent at the bottom edge, opaque [PcBottomBar.fadeHeight]
-///   above it, behind the floating tab bar. At the end of the page nothing is
-///   faded, so the last item sits right above the tabs.
-///
-/// Each fade eases in over the first [topBelowStatusBar] (top) or
-/// [PcBottomBar.fadeAbove] (bottom) of scrollable content.
+/// Fades a tab page out toward the top edge, under the status bar, along a
+/// smootherstep curve: transparent at the top edge, opaque
+/// [topBelowStatusBar] below the status bar. It eases in over the first
+/// [topBelowStatusBar] of scrolling, so at rest the header sits right under
+/// the status bar, unfaded. The bottom has no fade: the tab bar is solid.
 class PcEdgeFade extends StatefulWidget {
   const PcEdgeFade({super.key, required this.child});
 
@@ -100,17 +108,35 @@ class PcEdgeFade extends StatefulWidget {
 
 class _PcEdgeFadeState extends State<PcEdgeFade> {
   double _top = 0;
-  double _bottom = 1;
+  bool _behind = false;
+
+  /// Only the tab on screen reports to the bar; hidden tabs in the shell's
+  /// IndexedStack run with tickers muted.
+  bool _visible = true;
+
+  void _report() {
+    if (_visible) PcBottomBar.contentBehind.value = _behind;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+    // Runs again when the tab comes back on screen, so the bar shows this
+    // page's state. Notifying listeners must wait until after the frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _report();
+    });
+  }
 
   bool _onMetrics(ScrollMetrics m, int depth) {
     if (depth != 0 || m.axis != Axis.vertical || !m.hasContentDimensions) return false;
     final top = (m.extentBefore / PcEdgeFade.topBelowStatusBar).clamp(0.0, 1.0);
-    final bottom = (m.extentAfter / PcBottomBar.fadeAbove).clamp(0.0, 1.0);
-    if (top != _top || bottom != _bottom) {
-      setState(() {
-        _top = top;
-        _bottom = bottom;
-      });
+    if (top != _top) setState(() => _top = top);
+    final behind = m.extentAfter > 0;
+    if (behind != _behind) {
+      _behind = behind;
+      _report();
     }
     return false;
   }
@@ -118,8 +144,7 @@ class _PcEdgeFadeState extends State<PcEdgeFade> {
   @override
   Widget build(BuildContext context) {
     final topFade = MediaQuery.paddingOf(context).top + PcEdgeFade.topBelowStatusBar;
-    final bottomFade = PcBottomBar.fadeHeight(context);
-    final top = _top, bottom = _bottom;
+    final top = _top;
     const steps = PcEdgeFade.steps;
     double curve(int i) => PcEdgeFade.smootherstep(i / steps);
 
@@ -131,18 +156,14 @@ class _PcEdgeFadeState extends State<PcEdgeFade> {
           blendMode: BlendMode.dstIn,
           shaderCallback: (rect) {
             final h = rect.height;
-            final topEnd = (topFade / h).clamp(0.0, 0.5);
-            final bottomStart = ((h - bottomFade) / h).clamp(topEnd, 1.0);
+            final topEnd = (topFade / h).clamp(0.0, 1.0);
             return LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              stops: [
-                for (var i = 0; i <= steps; i++) topEnd * i / steps,
-                for (var i = 0; i <= steps; i++) bottomStart + (1 - bottomStart) * i / steps,
-              ],
+              stops: [for (var i = 0; i <= steps; i++) topEnd * i / steps, 1],
               colors: [
                 for (var i = 0; i <= steps; i++) Color.fromRGBO(0, 0, 0, 1 - top * (1 - curve(i))),
-                for (var i = 0; i <= steps; i++) Color.fromRGBO(0, 0, 0, 1 - bottom * curve(i)),
+                const Color(0xFF000000),
               ],
             ).createShader(rect);
           },

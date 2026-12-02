@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.0.5]
+
+### Changed
+
+- The tab bar is solid again, in the page colour, with no fade above it.
+- A hairline along the top of the tab bar shows only while content scrolls under it.
+
 ## [1.0.4]
 
 ### Changed

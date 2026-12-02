@@ -1,1 +1,1 @@
-Smoother edges: page titles sit right under the status bar again, the fade at the top and bottom only appears while you scroll, the last post sits just above the tabs, and taps on the tab bar no longer open the post behind it.
+A solid tab bar again, with a thin line along its top that shows only while posts scroll beneath it.
